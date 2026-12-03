@@ -1,6 +1,7 @@
 import uuid
 from datetime import UTC, datetime
 
+import uuid6
 from sqlalchemy import DateTime, MetaData, Uuid
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -21,7 +22,7 @@ class UUIDMixin:
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True, native_uuid=False),
         primary_key=True,
-        default=uuid.uuid4,
+        default=uuid6.uuid7,
     )
 
 
