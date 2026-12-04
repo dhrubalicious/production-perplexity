@@ -13,7 +13,8 @@ from app.repositories.user_repository import UserRepository
 @pytest.fixture
 async def db_session() -> AsyncGenerator[AsyncSession, None]:
     settings = get_settings()
-    engine = create_async_engine(settings.TEST_DATABASE_URL)
+    assert settings.TEST_DATABASE_URL is not None
+    engine = create_async_engine(settings.TEST_DATABASE_URL.get_secret_value())
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 

@@ -20,6 +20,7 @@ async def readiness(db: DbSessionDep) -> HealthResponse | JSONResponse:
     try:
         await db.execute(text("SELECT 1"))
     except Exception as exc:
+        await db.rollback()
         logger.warning("health.readiness.db_failed", error=str(exc))
         payload = HealthResponse(status="degraded", checks={"mysql": "unavailable"})
         return JSONResponse(status_code=503, content=payload.model_dump())

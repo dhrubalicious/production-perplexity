@@ -13,6 +13,7 @@ class Environment(StrEnum):
     LOCAL = "local"
     STAGING = "staging"
     PRODUCTION = "production"
+    TEST = "test"
 
 
 class Settings(BaseSettings):
@@ -34,11 +35,13 @@ class Settings(BaseSettings):
     TEST_DATABASE_URL: SecretStr | None = None
     DB_POOL_SIZE: int = 5
     DB_MAX_OVERFLOW: int = 10
+    DB_POOL_RECYCLE: int = 1800
+    DB_ECHO: bool = False
 
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return Settings()  # type: ignore[call-arg]
 
 
 settings = get_settings()

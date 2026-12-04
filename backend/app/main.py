@@ -10,6 +10,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError
 from app.core.logging import get_logger, request_id_ctx, setup_logging
 from app.core.middleware import RequestContextMiddleware
+from app.db.session import create_engine, create_session_factory
 from app.schemas.common import ErrorDetail, ErrorEnvelope
 
 logger = get_logger(__name__)
@@ -17,14 +18,22 @@ logger = get_logger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
-    settings = get_settings()
+    settings: Settings = app.state.settings
     setup_logging(
         log_level=settings.LOG_LEVEL,
         json_logs=settings.APP_ENV not in ("local", "test"),
     )
+
+    engine = create_engine(settings)
+    app.state.engine = engine
+    app.state.session_factory = create_session_factory(engine)
+
     logger.info("app.startup", app_name=settings.APP_NAME, env=settings.APP_ENV)
-    yield
-    logger.info("app.shutdown")
+    try:
+        yield
+    finally:
+        await engine.dispose()
+        logger.info("app.shutdown")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -34,6 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+    app.state.settings = active_settings
 
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(
