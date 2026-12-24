@@ -41,7 +41,7 @@ testpaths = ["tests"]
 pythonpath = ["."]
 
 [tool.ruff]
-line-length = 88
+line-length = 255
 target-version = "py312"
 
 [tool.ruff.lint]

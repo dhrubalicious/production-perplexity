@@ -18,16 +18,12 @@ class AppError(Exception):
 
 
 class NotFoundError(AppError):
-    def __init__(
-        self, message: str = "Resource not found", details: dict[str, Any] | None = None
-    ) -> None:
+    def __init__(self, message: str = "Resource not found", details: dict[str, Any] | None = None) -> None:
         super().__init__(message, code="NOT_FOUND", status_code=404, details=details)
 
 
 class ConflictError(AppError):
-    def __init__(
-        self, message: str = "Resource conflict", details: dict[str, Any] | None = None
-    ) -> None:
+    def __init__(self, message: str = "Resource conflict", details: dict[str, Any] | None = None) -> None:
         super().__init__(message, code="CONFLICT", status_code=409, details=details)
 
 
@@ -41,19 +37,13 @@ class UnauthorizedError(AppError):
 
 
 class ForbiddenError(AppError):
-    def __init__(
-        self, message: str = "Permission denied", details: dict[str, Any] | None = None
-    ) -> None:
+    def __init__(self, message: str = "Permission denied", details: dict[str, Any] | None = None) -> None:
         super().__init__(message, code="FORBIDDEN", status_code=403, details=details)
 
 
 class ValidationFailedError(AppError):
-    def __init__(
-        self, message: str = "Validation failed", details: dict[str, Any] | None = None
-    ) -> None:
-        super().__init__(
-            message, code="VALIDATION_FAILED", status_code=422, details=details
-        )
+    def __init__(self, message: str = "Validation failed", details: dict[str, Any] | None = None) -> None:
+        super().__init__(message, code="VALIDATION_FAILED", status_code=422, details=details)
 
 
 class RateLimitedError(AppError):
@@ -71,6 +61,4 @@ class UpstreamProviderError(AppError):
         message: str = "Upstream provider error",
         details: dict[str, Any] | None = None,
     ) -> None:
-        super().__init__(
-            message, code="UPSTREAM_PROVIDER_ERROR", status_code=502, details=details
-        )
+        super().__init__(message, code="UPSTREAM_PROVIDER_ERROR", status_code=502, details=details)

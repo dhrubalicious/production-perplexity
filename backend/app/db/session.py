@@ -41,9 +41,7 @@ AsyncSessionLocal: async_sessionmaker[AsyncSession] = create_session_factory(eng
 
 
 async def get_db(request: Request) -> AsyncGenerator[AsyncSession, None]:
-    session_factory: async_sessionmaker[AsyncSession] = (
-        request.app.state.session_factory
-    )
+    session_factory: async_sessionmaker[AsyncSession] = request.app.state.session_factory
     async with session_factory() as session:
         try:
             yield session

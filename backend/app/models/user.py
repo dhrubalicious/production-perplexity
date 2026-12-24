@@ -29,7 +29,7 @@ class User(UUIDMixin, TimestampMixin, Base):
     )
 
     last_login_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
+        DateTime(timezone=False),
         nullable=True,
     )
 

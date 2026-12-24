@@ -22,12 +22,8 @@ async def test_readiness(client: AsyncClient) -> None:
     assert response.json() == {"status": "ok", "checks": {"mysql": "ok"}}
 
 
-async def test_readiness_db_unreachable(
-    client: AsyncClient, mock_db_session: AsyncMock
-) -> None:
-    mock_db_session.execute.side_effect = OperationalError(
-        "SELECT 1", {}, Exception("Connection refused")
-    )
+async def test_readiness_db_unreachable(client: AsyncClient, mock_db_session: AsyncMock) -> None:
+    mock_db_session.execute.side_effect = OperationalError("SELECT 1", {}, Exception("Connection refused"))
     response = await client.get("/api/v1/health/ready")
     assert response.status_code == 503
     assert response.json() == {
@@ -38,9 +34,7 @@ async def test_readiness_db_unreachable(
 
 async def test_request_id_header_echoed(client: AsyncClient) -> None:
     custom_id = "req-test-12345"
-    response = await client.get(
-        "/api/v1/health/live", headers={"X-Request-ID": custom_id}
-    )
+    response = await client.get("/api/v1/health/live", headers={"X-Request-ID": custom_id})
     assert response.headers["X-Request-ID"] == custom_id
 
 
