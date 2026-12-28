@@ -14,7 +14,7 @@ from app.main import create_app
 
 @pytest.fixture
 def test_settings() -> Settings:
-    return Settings(
+    return Settings(  # type: ignore[call-arg]
         APP_ENV=Environment.TEST,
         DEBUG=True,
         LOG_LEVEL="DEBUG",

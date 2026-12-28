@@ -60,4 +60,4 @@ async def test_app_error_envelope(app: FastAPI, client: AsyncClient) -> None:
 
 def test_settings_validation_fails_on_invalid_env() -> None:
     with pytest.raises(ValidationError):
-        Settings(APP_ENV="invalid_env")  # type: ignore[arg-type]
+        Settings(APP_ENV="invalid_env")  # type: ignore[arg-type, call-arg]
