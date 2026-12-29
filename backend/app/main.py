@@ -4,12 +4,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError
 from app.core.logging import get_logger, request_id_ctx, setup_logging
 from app.core.middleware import RequestContextMiddleware
+from app.core.oauth import create_oauth
 from app.db.session import create_engine, create_session_factory
 from app.schemas.common import ErrorDetail, ErrorEnvelope
 
@@ -44,6 +46,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = active_settings
+
+    app.state.oauth = create_oauth(active_settings)
+
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=active_settings.OAUTH_SESSION_SECRET.get_secret_value(),
+        session_cookie="oauth_session",
+        max_age=600,
+        same_site="lax",
+        https_only=active_settings.COOKIE_SECURE,
+        path="/api/v1/auth/google",
+    )
 
     app.add_middleware(RequestContextMiddleware)
     app.add_middleware(

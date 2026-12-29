@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
+    # OAuth
+    OAUTH_SESSION_SECRET: SecretStr
+    GOOGLE_LOGIN_SUCCESS_URL: str = "http://localhost:8000/docs"
+
     # Frontend & cookie settings
     FRONTEND_BASE_URL: str = "http://localhost:5173"
     COOKIE_SAMESITE: str = "lax"

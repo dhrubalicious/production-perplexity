@@ -1,6 +1,9 @@
 from typing import Annotated
 
+from authlib.integrations.base_client import OAuthError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import RedirectResponse
+from httpx import HTTPError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -13,7 +16,7 @@ from app.schemas.auth import (
     TokenResponse,
     UserResponse,
 )
-from app.services import auth_service
+from app.services import auth_service, oauth_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 settings = get_settings()
@@ -115,3 +118,72 @@ async def me(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> User:
     return current_user
+
+
+@router.get("/google/login")
+async def google_login(request: Request) -> RedirectResponse:
+    """Redirect the user to Google's authorization page."""
+
+    oauth = request.app.state.oauth
+    active_settings = request.app.state.settings
+
+    response = await oauth.google.authorize_redirect(
+        request,
+        active_settings.GOOGLE_REDIRECT_URI,
+    )
+
+    return response
+
+
+@router.get("/google/callback")
+async def google_callback(
+    request: Request,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> RedirectResponse:
+    """Validate Google's identity and establish a local session."""
+
+    oauth = request.app.state.oauth
+    active_settings = request.app.state.settings
+
+    try:
+        token = await oauth.google.authorize_access_token(request)
+
+    except OAuthError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google authentication failed.",
+        ) from exc
+
+    except HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to communicate with Google.",
+        ) from exc
+
+    userinfo = token.get("userinfo")
+
+    if not token.get("id_token") or userinfo is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google identity could not be verified.",
+        )
+
+    _, raw_refresh = await oauth_service.login_with_google(
+        db,
+        claims=dict(userinfo),
+        user_agent=request.headers.get("user-agent"),
+        ip_address=request.client.host if request.client else None,
+    )
+
+    response = RedirectResponse(
+        url=active_settings.GOOGLE_LOGIN_SUCCESS_URL,
+        status_code=status.HTTP_303_SEE_OTHER,
+        headers={
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
+
+    _set_refresh_cookie(response, raw_refresh)
+
+    return response
