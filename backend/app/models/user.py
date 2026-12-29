@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, String, false, true
+from sqlalchemy import Boolean, DateTime, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin, UUIDMixin
@@ -46,13 +46,13 @@ class User(UUIDMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         default=True,
-        server_default=true(),
+        server_default=text("1"),
         nullable=False,
     )
 
     is_verified: Mapped[bool] = mapped_column(
         Boolean,
         default=False,
-        server_default=false(),
+        server_default=text("0"),
         nullable=False,
     )

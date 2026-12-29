@@ -37,16 +37,18 @@ def create_access_token(subject: str) -> str:
 
 
 def decode_access_token(token: str) -> dict[str, Any] | None:
-
     try:
         payload: dict[str, Any] = jwt.decode(
             token,
             settings.JWT_SECRET_KEY.get_secret_value(),
             algorithms=[settings.JWT_ALGORITHM],
+            options={"require": ["sub", "exp", "iat", "type"]},
         )
-        if payload.get("type") != "access" or "sub" not in payload:
+
+        if payload.get("type") != "access":
             return None
         return payload
+
     except InvalidTokenError:
         return None
 
