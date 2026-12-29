@@ -44,6 +44,7 @@ def test_decode_wrong_type_token() -> None:
     fake_payload = {
         "sub": "user-123",
         "type": "refresh",
+        "role": "user",
         "iat": now,
         "exp": now + timedelta(minutes=5),
     }
@@ -66,3 +67,18 @@ def test_generate_and_hash_refresh_token() -> None:
     assert hash_1 == hash_refresh_token(token_1)
     assert hash_1 != hash_refresh_token(token_2)
     assert len(hash_1) == 64
+
+
+def test_expiry_and_tamper() -> None:
+    now = datetime.now(UTC)
+    expired = jwt.encode(
+        {"sub": "abc", "role": "user", "type": "access", "iat": now - timedelta(minutes=20), "exp": now - timedelta(minutes=1)},
+        settings.JWT_SECRET_KEY.get_secret_value(),
+        algorithm=settings.JWT_ALGORITHM,
+    )
+    assert decode_access_token(expired) is None
+    token = create_access_token("abc", "admin")
+    assert decode_access_token(token)["role"] == "admin"
+    header, body, signature = token.split(".")
+    changed = ("B" if signature.startswith("A") else "A") + signature[1:]
+    assert decode_access_token(f"{header}.{body}.{changed}") is None

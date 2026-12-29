@@ -1,0 +1,39 @@
+name: Authentication
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4.3
+        env:
+          MYSQL_DATABASE: phase4_test
+          MYSQL_USER: phase4
+          MYSQL_PASSWORD: ci-only
+          MYSQL_ROOT_PASSWORD: ci-root-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-root-only"
+          --health-interval=5s --health-timeout=5s --health-retries=24
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      APP_ENV: test
+      DATABASE_URL: mysql+asyncmy://phase4:ci-only@127.0.0.1:3306/unused_dev
+      TEST_DATABASE_URL: mysql+asyncmy://phase4:ci-only@127.0.0.1:3306/phase4_test
+      GOOGLE_CLIENT_ID: ci-mock
+      GOOGLE_CLIENT_SECRET: ci-mock
+      JWT_SECRET_KEY: ci-only-test-signing-key-never-for-deployments
+      OAUTH_SESSION_SECRET: ci-only-test-session-key-never-for-deployments
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen --python 3.12
+      - run: uv run --frozen ruff check .
+      - run: uv run --frozen python -m scripts.migrate_test_db
+      - run: uv run --frozen pytest -q

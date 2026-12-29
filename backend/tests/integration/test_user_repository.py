@@ -1,31 +1,9 @@
-from collections.abc import AsyncGenerator
-
 import pytest
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
-from app.db.base import Base
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
-
-
-@pytest.fixture
-async def db_session() -> AsyncGenerator[AsyncSession, None]:
-    settings = get_settings()
-    assert settings.TEST_DATABASE_URL is not None
-    engine = create_async_engine(settings.TEST_DATABASE_URL.get_secret_value())
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-
-    session_factory = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
-    async with session_factory() as session:
-        yield session
-        await session.rollback()
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-    await engine.dispose()
 
 
 async def test_user_repository_crud_and_unique_email(

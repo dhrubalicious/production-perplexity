@@ -1,13 +1,16 @@
+import logging
+import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
+from app.core.exceptions import UnauthorizedError, ValidationFailedError
 from app.core.security import (
     create_access_token,
     generate_refresh_token,
@@ -15,8 +18,12 @@ from app.core.security import (
     hash_refresh_token,
     verify_password,
 )
+from app.models.email_token import EmailToken
 from app.models.refresh_token import RefreshToken
 from app.models.user import User
+from app.repositories.email_token_repository import EmailTokenRepository
+from app.repositories.refresh_token_repository import RefreshTokenRepository
+from app.services import email_service
 
 settings = get_settings()
 
@@ -54,29 +61,8 @@ async def _lock_refresh_token(
     if user is None:
         return None
 
-    stored = await db.scalar(select(RefreshToken).where(RefreshToken.token_hash == token_hash).with_for_update().execution_options(populate_existing=True))
-
-    if stored is None:
-        return None
-
-    return stored, user
-
-
-async def _revoke_token_family(
-    db: AsyncSession,
-    family_id: uuid.UUID,
-    now: datetime,
-) -> None:
-    """Revoke all unrevoked refresh tokens in a session family."""
-
-    await db.execute(
-        update(RefreshToken)
-        .where(
-            RefreshToken.family_id == family_id,
-            RefreshToken.revoked_at.is_(None),
-        )
-        .values(revoked_at=now)
-    )
+    stored = await RefreshTokenRepository(db).lock(user.id, token_hash)
+    return (stored, user) if stored is not None else None
 
 
 async def issue_token_pair(
@@ -91,7 +77,7 @@ async def issue_token_pair(
 
     now = _utcnow_naive()
 
-    access_token = create_access_token(str(user.id))
+    access_token = create_access_token(str(user.id), user.role)
     raw_refresh = generate_refresh_token()
 
     token_kwargs: dict[str, object] = {
@@ -190,32 +176,26 @@ async def login_user(
         stored_hash or DUMMY_PASSWORD_HASH,
     )
 
-    if user is None or stored_hash is None or not password_valid:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password.",
-        )
+    invalid = UnauthorizedError("Invalid email or password.")
+    if user is None or stored_hash is None:
+        raise invalid
+    user = await db.get(User, user.id, with_for_update=True, populate_existing=True)
+    now = _utcnow_naive()
+    if user is None or not user.is_active or user.password_hash != stored_hash:
+        raise invalid
+    if user.locked_until and user.locked_until > now:
+        raise invalid
+    if user.locked_until:
+        user.failed_login_count = 0
+        user.locked_until = None
+    if not password_valid:
+        user.failed_login_count += 1
+        if user.failed_login_count >= settings.LOGIN_MAX_FAILURES:
+            user.locked_until = now + timedelta(minutes=settings.LOGIN_LOCK_MINUTES)
+        await db.commit()
+        raise invalid
 
-    # Re-read the user under a lock before issuing credentials.
-    user = await db.get(
-        User,
-        user.id,
-        with_for_update=True,
-        populate_existing=True,
-    )
-
-    if user is None or user.password_hash != stored_hash:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password.",
-        )
-
-    if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="User account is inactive.",
-        )
-
+    user.failed_login_count = 0
     user.last_login_at = _utcnow_naive()
 
     access_token, raw_refresh, _ = await issue_token_pair(
@@ -254,11 +234,7 @@ async def rotate_refresh_token(
 
     # Reuse detection: revoke the entire compromised token family.
     if stored.revoked_at is not None:
-        await _revoke_token_family(
-            db,
-            stored.family_id,
-            now,
-        )
+        await RefreshTokenRepository(db).revoke(user.id, now, family_id=stored.family_id)
 
         # Commit before raising so the revocation is not rolled back.
         await db.commit()
@@ -312,10 +288,85 @@ async def revoke_refresh_token(
 
     stored, _ = result
 
-    await _revoke_token_family(
-        db,
-        stored.family_id,
-        _utcnow_naive(),
-    )
+    await RefreshTokenRepository(db).revoke(stored.user_id, _utcnow_naive(), family_id=stored.family_id)
 
+    await db.commit()
+
+
+async def send_account_email(factory: async_sessionmaker[AsyncSession], email: str, purpose: email_service.Purpose, expected_user_id: uuid.UUID | None = None) -> None:
+    """Run after response, independently of the request's database session."""
+    try:
+        async with factory() as db:
+            user = await db.scalar(select(User).where(User.email == email.strip().lower()).with_for_update())
+            if user is None or not user.is_active or (expected_user_id and user.id != expected_user_id):
+                return
+            if (purpose == "verify" and user.is_verified) or (purpose == "reset" and user.password_hash is None):
+                return
+            now = _utcnow_naive()
+            raw = secrets.token_urlsafe(48)
+            ttl = settings.VERIFY_TTL_MINUTES if purpose == "verify" else settings.RESET_TTL_MINUTES
+            recipient = user.email
+            await EmailTokenRepository(db).issue(user.id, purpose, hash_refresh_token(raw), now + timedelta(minutes=ttl), now)
+            await db.commit()
+        await email_service.send_email(recipient, purpose, raw)
+    except Exception as exc:
+        # Never include email addresses, tokens, SQL parameters or SMTP payloads.
+        logging.getLogger(__name__).error("Account email failed (%s): %s", purpose, type(exc).__name__)
+
+
+async def forgot_password(factory: async_sessionmaker[AsyncSession], email: str) -> None:
+    await send_account_email(factory, email, "reset")
+
+
+async def _consume_email_token(db: AsyncSession, raw: str, purpose: email_service.Purpose) -> User:
+    digest = hash_refresh_token(raw)
+    user_id = await db.scalar(select(EmailToken.user_id).where(EmailToken.token_hash == digest, EmailToken.purpose == purpose))
+    invalid = ValidationFailedError("Invalid or expired link.")
+    if user_id is None:
+        raise invalid
+    user = await db.get(User, user_id, with_for_update=True, populate_existing=True)
+    if user is None or not user.is_active or not await EmailTokenRepository(db).consume(user_id, purpose, digest, _utcnow_naive()):
+        raise invalid
+    return user
+
+
+async def verify_email(db: AsyncSession, token: str) -> None:
+    user = await _consume_email_token(db, token, "verify")
+    user.is_verified = True
+    await db.commit()
+
+
+async def _replace_password(db: AsyncSession, user: User, new_password: str) -> None:
+    user.password_hash = await run_in_threadpool(hash_password, new_password)
+    user.failed_login_count = 0
+    user.locked_until = None
+    now = _utcnow_naive()
+    await EmailTokenRepository(db).invalidate(user.id, "reset", now)
+    await RefreshTokenRepository(db).revoke(user.id, now)
+    await db.commit()
+
+
+async def reset_password(db: AsyncSession, token: str, new_password: str) -> None:
+    user = await _consume_email_token(db, token, "reset")
+    if user.password_hash is None:
+        raise ValidationFailedError("Invalid or expired link.")
+    user.is_verified = True
+    await EmailTokenRepository(db).invalidate(user.id, "verify", _utcnow_naive())
+    await _replace_password(db, user, new_password)
+
+
+async def change_password(db: AsyncSession, user_id: uuid.UUID, current_password: str, new_password: str) -> None:
+    user = await db.get(User, user_id, with_for_update=True, populate_existing=True)
+    if user is None or not user.is_active or not user.password_hash or not await run_in_threadpool(verify_password, current_password, user.password_hash):
+        raise UnauthorizedError("Incorrect current password.")
+    if current_password == new_password:
+        raise ValidationFailedError("Choose a different password.")
+    await _replace_password(db, user, new_password)
+
+
+async def logout_all(db: AsyncSession, user_id: uuid.UUID) -> None:
+    user = await db.get(User, user_id, with_for_update=True, populate_existing=True)
+    if user is None:
+        raise UnauthorizedError()
+    await RefreshTokenRepository(db).revoke(user.id, _utcnow_naive())
     await db.commit()

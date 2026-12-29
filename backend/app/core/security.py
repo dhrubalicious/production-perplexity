@@ -23,11 +23,12 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return passwordhash.verify(plain_password, hashed_password)
 
 
-def create_access_token(subject: str) -> str:
+def create_access_token(subject: str, role: str = "user") -> str:
 
     now = datetime.now(UTC)
     payload = {
         "sub": subject,
+        "role": role,
         "type": "access",
         "iat": now,
         "exp": now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
@@ -42,14 +43,14 @@ def decode_access_token(token: str) -> dict[str, Any] | None:
             token,
             settings.JWT_SECRET_KEY.get_secret_value(),
             algorithms=[settings.JWT_ALGORITHM],
-            options={"require": ["sub", "exp", "iat", "type"]},
+            options={"require": ["sub", "exp", "iat", "type", "role"]},
         )
 
-        if payload.get("type") != "access":
+        if payload.get("type") != "access" or payload.get("role") not in ("user", "admin"):
             return None
         return payload
 
-    except InvalidTokenError:
+    except (InvalidTokenError, ValueError, TypeError, OverflowError):
         return None
 
 

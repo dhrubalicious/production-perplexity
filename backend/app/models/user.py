@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, String, text
+from sqlalchemy import Boolean, DateTime, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin, UUIDMixin
@@ -56,3 +56,6 @@ class User(UUIDMixin, TimestampMixin, Base):
         server_default=text("0"),
         nullable=False,
     )
+
+    failed_login_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)

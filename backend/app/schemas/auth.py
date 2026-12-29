@@ -1,17 +1,29 @@
-import uuid
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, EmailStr, Field
+
+from app.schemas.user import UserResponse as UserResponse
+
+
+def check_password(value: str) -> str:
+    if len(set(value.strip())) < 2 or value.casefold() in {"password12345678", "123456789012345", "qwertyuiop12345"}:
+        raise ValueError("Choose a less predictable password.")
+    return value
+
+
+NewPassword = Annotated[str, Field(min_length=15, max_length=128), AfterValidator(check_password)]
+EmailCredential = Annotated[str, Field(min_length=32, max_length=256, pattern=r"^[a-zA-Z0-9_-]+$")]
 
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
+    password: NewPassword
     full_name: str | None = Field(default=None, max_length=120)
 
 
 class LoginRequest(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(max_length=128)
 
 
 class TokenResponse(BaseModel):
@@ -19,13 +31,18 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
-class UserResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
+class ForgotPasswordRequest(BaseModel):
     email: EmailStr
-    full_name: str | None = None
-    role: str
-    avatar_url: str | None = None
-    is_active: bool = True
-    is_verified: bool
+
+
+class VerifyEmailRequest(BaseModel):
+    token: EmailCredential
+
+
+class ResetPasswordRequest(VerifyEmailRequest):
+    new_password: NewPassword
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(max_length=128)
+    new_password: NewPassword

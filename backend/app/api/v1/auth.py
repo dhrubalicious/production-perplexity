@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from authlib.integrations.base_client import OAuthError
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from httpx import HTTPError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,17 +11,21 @@ from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.auth import (
+    ChangePasswordRequest,
+    ForgotPasswordRequest,
     LoginRequest,
     RegisterRequest,
+    ResetPasswordRequest,
     TokenResponse,
     UserResponse,
+    VerifyEmailRequest,
 )
 from app.services import auth_service, oauth_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 settings = get_settings()
 
-REFRESH_COOKIE_NAME = "refresh_token"
+REFRESH_COOKIE_NAME = settings.REFRESH_COOKIE_NAME
 REFRESH_COOKIE_PATH = "/api/v1/auth"
 
 
@@ -33,7 +37,8 @@ def _set_refresh_cookie(response: Response, raw_token: str) -> None:
         value=raw_token,
         httponly=True,
         secure=secure,
-        samesite="lax",
+        samesite=settings.COOKIE_SAMESITE,
+        domain=settings.COOKIE_DOMAIN or None,
         path=REFRESH_COOKIE_PATH,
         max_age=max_age,
     )
@@ -41,23 +46,30 @@ def _set_refresh_cookie(response: Response, raw_token: str) -> None:
 
 def _clear_refresh_cookie(response: Response) -> None:
     response.delete_cookie(
+        secure=settings.COOKIE_SECURE,
+        httponly=True,
         key=REFRESH_COOKIE_NAME,
         path=REFRESH_COOKIE_PATH,
-        samesite="lax",
+        samesite=settings.COOKIE_SAMESITE,
+        domain=settings.COOKIE_DOMAIN or None,
     )
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def register(
     payload: RegisterRequest,
+    request: Request,
+    background: BackgroundTasks,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> User:
-    return await auth_service.register_user(
+    user = await auth_service.register_user(
         db,
         email=payload.email,
         password=payload.password,
         full_name=payload.full_name,
     )
+    background.add_task(auth_service.send_account_email, request.app.state.session_factory, user.email, "verify", user.id)
+    return user
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -78,7 +90,14 @@ async def login(
     return TokenResponse(access_token=access_token)
 
 
-@router.post("/refresh", response_model=TokenResponse)
+def _check_origin(request: Request) -> None:
+    origin = request.headers.get("origin")
+    trusted = {*settings.ALLOWED_CORS_ORIGINS, str(request.base_url).rstrip("/")}
+    if (origin and origin not in trusted) or (not origin and request.headers.get("sec-fetch-site") == "cross-site"):
+        raise HTTPException(status_code=403, detail="Untrusted origin.")
+
+
+@router.post("/refresh", response_model=TokenResponse, dependencies=[Depends(_check_origin)])
 async def refresh(
     request: Request,
     response: Response,
@@ -101,7 +120,7 @@ async def refresh(
     return TokenResponse(access_token=access_token)
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(_check_origin)])
 async def logout(
     request: Request,
     response: Response,
@@ -187,3 +206,37 @@ async def google_callback(
     _set_refresh_cookie(response, raw_refresh)
 
     return response
+
+
+@router.post("/verify-email", status_code=204)
+async def verify_email(payload: VerifyEmailRequest, db: Annotated[AsyncSession, Depends(get_db)]) -> None:
+    await auth_service.verify_email(db, payload.token)
+
+
+@router.post("/resend-verification", status_code=202)
+async def resend_verification(request: Request, background: BackgroundTasks, user: Annotated[User, Depends(get_current_user)]) -> dict[str, str]:
+    background.add_task(auth_service.send_account_email, request.app.state.session_factory, user.email, "verify", user.id)
+    return {"message": "If needed, a verification email will be sent."}
+
+
+@router.post("/forgot-password", status_code=202)
+async def forgot_password(payload: ForgotPasswordRequest, request: Request, background: BackgroundTasks) -> dict[str, str]:
+    background.add_task(auth_service.forgot_password, request.app.state.session_factory, payload.email)
+    return {"message": "If eligible, you will receive a password reset link."}
+
+
+@router.post("/reset-password", status_code=204)
+async def reset_password(payload: ResetPasswordRequest, db: Annotated[AsyncSession, Depends(get_db)]) -> None:
+    await auth_service.reset_password(db, payload.token, payload.new_password)
+
+
+@router.post("/change-password", status_code=204)
+async def change_password(payload: ChangePasswordRequest, response: Response, user: Annotated[User, Depends(get_current_user)], db: Annotated[AsyncSession, Depends(get_db)]) -> None:
+    await auth_service.change_password(db, user.id, payload.current_password, payload.new_password)
+    _clear_refresh_cookie(response)
+
+
+@router.post("/logout-all", status_code=204)
+async def logout_all(response: Response, user: Annotated[User, Depends(get_current_user)], db: Annotated[AsyncSession, Depends(get_db)]) -> None:
+    await auth_service.logout_all(db, user.id)
+    _clear_refresh_cookie(response)
