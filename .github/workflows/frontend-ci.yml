@@ -1,0 +1,42 @@
+name: Frontend
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - uses: astral-sh/setup-uv@v6
+      - name: Export backend OpenAPI
+        working-directory: backend
+        env:
+          APP_ENV: test
+          DATABASE_URL: mysql+asyncmy://unused:unused@localhost:3306/unused
+          GOOGLE_CLIENT_ID: ci-mock
+          GOOGLE_CLIENT_SECRET: ci-mock
+          JWT_SECRET_KEY: ci-only-test-signing-key-never-for-deployments
+          OAUTH_SESSION_SECRET: ci-only-test-session-key-never-for-deployments
+        run: uv run --frozen --python 3.12 python -m scripts.export_openapi
+      - name: Check generated API types
+        run: |
+          pnpm generate:api
+          git diff --exit-code -- src/types/openapi.generated.ts
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build

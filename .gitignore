@@ -33,3 +33,5 @@ workspace_data/
 coverage/
 
 .env.dev
+# Generated OpenAPI intermediate
+/backend/openapi.json

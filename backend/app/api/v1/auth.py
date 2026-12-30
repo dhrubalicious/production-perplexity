@@ -20,6 +20,7 @@ from app.schemas.auth import (
     UserResponse,
     VerifyEmailRequest,
 )
+from app.schemas.common import ErrorEnvelope
 from app.services import auth_service, oauth_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -72,7 +73,7 @@ async def register(
     return user
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/login", response_model=TokenResponse, responses={401: {"model": ErrorEnvelope}})
 async def login(
     payload: LoginRequest,
     request: Request,
@@ -92,7 +93,7 @@ async def login(
 
 def _check_origin(request: Request) -> None:
     origin = request.headers.get("origin")
-    trusted = {*settings.ALLOWED_CORS_ORIGINS, str(request.base_url).rstrip("/")}
+    trusted = {*request.app.state.settings.ALLOWED_CORS_ORIGINS, str(request.base_url).rstrip("/")}
     if (origin and origin not in trusted) or (not origin and request.headers.get("sec-fetch-site") == "cross-site"):
         raise HTTPException(status_code=403, detail="Untrusted origin.")
 
